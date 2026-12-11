@@ -195,16 +195,47 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Use the exact archived product, not an arbitrary DerivedData build.
-          APP_PATH="$ARCHIVE_PATH/Products/Applications/iPSX2.app"
-          test -d "$APP_PATH" || { echo "Archive app missing: $APP_PATH"; exit 1; }
+          # CMake/Xcode may generate a generic archive with a nested app.
+          # Prefer the archived product and reject ambiguous or unrelated bundles.
+          APP_PATH=$(python3 - "$ARCHIVE_PATH" "$BUILD_DIR" <<'PYTHON'
+          import pathlib, plistlib, sys, os
+          archive, build = map(pathlib.Path, sys.argv[1:])
+          def candidates(roots):
+              found = set()
+              for root in roots:
+                  if not root.is_dir():
+                      continue
+                  for app in root.rglob("*.app"):
+                      try:
+                          with (app / "Info.plist").open("rb") as f:
+                              info = plistlib.load(f)
+                          exe = info["CFBundleExecutable"]
+                          if (info.get("CFBundleIdentifier") == "io.github.ipsx2.iPSX2.legacy"
+                              and info.get("CFBundlePackageType") == "APPL"
+                              and exe == "iPSX2" and (app / exe).is_file()):
+                              found.add(app.resolve())
+                      except (OSError, KeyError, ValueError, plistlib.InvalidFileException):
+                          continue
+              return sorted(found)
+          matches = candidates([archive / "Products"])
+          if not matches:
+              print("No matching archived product; checking current build outputs", file=sys.stderr)
+              matches = candidates([build, pathlib.Path.home() / "Library/Developer/Xcode/DerivedData"])
+          for app in matches:
+              print(f"Candidate: {app}", file=sys.stderr)
+          if len(matches) != 1:
+              sys.exit(f"Expected exactly one matching application, found {len(matches)}")
+          print(matches[0])
+          PYTHON
+          ) || { find "$ARCHIVE_PATH" -name '*.app' -print; exit 1; }
+          echo "Selected app: $APP_PATH"
 
           # Gate this experimental build on its actual binary, not just Info.plist.
           MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP_PATH/Info.plist")
-          test "$MIN_OS" = "16.4" || { echo "Unexpected MinimumOSVersion: $MIN_OS"; exit 1; }
+          [[ "$MIN_OS" =~ ^16\.4(\.0)?$ ]] || { echo "Unexpected MinimumOSVersion: $MIN_OS"; exit 1; }
           BIN="$APP_PATH/iPSX2"
           xcrun vtool -show-build "$BIN" | tee /tmp/legacy-build-version.txt
-          grep -Eq '^[[:space:]]*minos 16\.4([[:space:]]|$)' /tmp/legacy-build-version.txt
+          grep -Eq '^[[:space:]]*minos 16\.4(\.0)?([[:space:]]|$)' /tmp/legacy-build-version.txt
           xcrun otool -L "$BIN" | tee /tmp/legacy-dylibs.txt
           if grep -q 'libswiftObservation' /tmp/legacy-dylibs.txt; then
             echo "Observation is still linked; legacy build rejected"

@@ -25,7 +25,7 @@ set(CMAKE_OSX_ARCHITECTURES "arm64")
 
 # Legacy default; must be set before project() for all targets.
 if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "16.0" CACHE STRING "Minimum iOS version" FORCE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "16.4" CACHE STRING "Minimum iOS version" FORCE)
 endif()
 
 # Version (single source of truth)
@@ -33,7 +33,7 @@ set(IPSX2_VERSION_MAJOR 1)
 set(IPSX2_VERSION_MINOR 0)
 set(IPSX2_VERSION_PATCH 0)
 set(IPSX2_VERSION "${IPSX2_VERSION_MAJOR}.${IPSX2_VERSION_MINOR}.${IPSX2_VERSION_PATCH}")
-set(IPSX2_BUILD_NUMBER 4)
+set(IPSX2_BUILD_NUMBER 5)
 
 # Project Name
 project(iPSX2 VERSION ${IPSX2_VERSION} LANGUAGES C CXX)

@@ -32,8 +32,14 @@ GSDevice* MakeGSDeviceMTL()
 std::vector<GSAdapterInfo> GetMetalAdapterList()
 { @autoreleasepool {
 	std::vector<GSAdapterInfo> list;
+	#if TARGET_OS_IPHONE
+	auto default_dev = MRCTransfer(MTLCreateSystemDefaultDevice());
+	NSArray<id<MTLDevice>>* devs = default_dev.Get() ? @[default_dev.Get()] : @[];
+	for (id<MTLDevice> dev in devs)
+#else
 	auto devs = MRCTransfer(MTLCopyAllDevices());
 	for (id<MTLDevice> dev in devs.Get())
+#endif
 	{
 		GSAdapterInfo ai;
 		ai.name = [[dev name] UTF8String];
@@ -878,8 +884,14 @@ bool GSDeviceMTL::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
 	}
 
 	NSString* ns_adapter_name = [NSString stringWithUTF8String:GSConfig.Adapter.c_str()];
+	#if TARGET_OS_IPHONE
+	auto default_dev = MRCTransfer(MTLCreateSystemDefaultDevice());
+	NSArray<id<MTLDevice>>* devs = default_dev.Get() ? @[default_dev.Get()] : @[];
+	for (id<MTLDevice> dev in devs)
+#else
 	auto devs = MRCTransfer(MTLCopyAllDevices());
 	for (id<MTLDevice> dev in devs.Get())
+#endif
 	{
 		if ([[dev name] isEqualToString:ns_adapter_name])
 			m_dev = GSMTLDevice(MRCRetain(dev));

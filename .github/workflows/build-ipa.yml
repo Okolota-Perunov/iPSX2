@@ -107,7 +107,7 @@ jobs:
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.4 \
             -DiPSX2_REAL_DEVICE=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
@@ -182,7 +182,7 @@ jobs:
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
             SKIP_INSTALL=NO \
-            2>&1 | xcbeautify
+            2>&1 | tee /tmp/xcodebuild_archive.log | xcbeautify
           # Hard-fail if the archive was not produced
           test -d "$ARCHIVE_PATH" || (echo "❌ Archive not found at $ARCHIVE_PATH" && exit 1)
           echo "✅ Archive created: $ARCHIVE_PATH"
@@ -201,10 +201,10 @@ jobs:
 
           # Gate this experimental build on its actual binary, not just Info.plist.
           MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP_PATH/Info.plist")
-          test "$MIN_OS" = "16.0" || { echo "Unexpected MinimumOSVersion: $MIN_OS"; exit 1; }
+          test "$MIN_OS" = "16.4" || { echo "Unexpected MinimumOSVersion: $MIN_OS"; exit 1; }
           BIN="$APP_PATH/iPSX2"
           xcrun vtool -show-build "$BIN" | tee /tmp/legacy-build-version.txt
-          grep -Eq '^[[:space:]]*minos 16\.0([[:space:]]|$)' /tmp/legacy-build-version.txt
+          grep -Eq '^[[:space:]]*minos 16\.4([[:space:]]|$)' /tmp/legacy-build-version.txt
           xcrun otool -L "$BIN" | tee /tmp/legacy-dylibs.txt
           if grep -q 'libswiftObservation' /tmp/legacy-dylibs.txt; then
             echo "Observation is still linked; legacy build rejected"
@@ -298,6 +298,7 @@ jobs:
           name: build-logs-${{ github.run_number }}
           path: |
             /tmp/cmake_configure.log
+            /tmp/xcodebuild_archive.log
             ~/Library/Logs/DiagnosticReports/
           retention-days: 7
           if-no-files-found: ignore

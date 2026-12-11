@@ -174,7 +174,7 @@ struct CoverDownloadView: View {
             .navigationTitle("Download Covers")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Done") { dismiss() }.disabled(running)
                 }
             }

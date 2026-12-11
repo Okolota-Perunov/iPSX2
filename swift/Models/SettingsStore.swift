@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 import SwiftUI
+import Combine
 
 /// [P51] OSD preset levels
 enum OsdPreset: Int, CaseIterable {
@@ -54,31 +55,30 @@ enum CpuMode: String, CaseIterable, Identifiable {
     }
 }
 
-@Observable
-final class SettingsStore: @unchecked Sendable {
+final class SettingsStore: ObservableObject, @unchecked Sendable {
     static let shared = SettingsStore()
 
     // ── Emulator / CPU ──
-    var eeMode: CpuMode {
+    @Published var eeMode: CpuMode {
         didSet { iPSX2Bridge.setINIInt("EmuCore/CPU", key: "CoreType", value: eeMode == .jit ? 0 : 1) }
     }
-    var iopMode: CpuMode {
+    @Published var iopMode: CpuMode {
         didSet { iPSX2Bridge.setINIBool("EmuCore/CPU/Recompiler", key: "EnableIOP", value: iopMode == .jit) }
     }
-    var vu0Mode: CpuMode {
+    @Published var vu0Mode: CpuMode {
         didSet { iPSX2Bridge.setINIBool("EmuCore/CPU/Recompiler", key: "EnableVU0", value: vu0Mode == .jit) }
     }
-    var vu1Mode: CpuMode {
+    @Published var vu1Mode: CpuMode {
         didSet { iPSX2Bridge.setINIBool("EmuCore/CPU/Recompiler", key: "EnableVU1", value: vu1Mode == .jit) }
     }
-    var fastBoot: Bool {
+    @Published var fastBoot: Bool {
         didSet { iPSX2Bridge.setINIBool("GameISO", key: "FastBoot", value: fastBoot) }
     }
     // ── Audio (AUDIO) ──
-    var audioVolume: Int {
+    @Published var audioVolume: Int {
         didSet { iPSX2Bridge.setAudioVolume(Int32(audioVolume)) }
     }
-    var audioMuted: Bool {
+    @Published var audioMuted: Bool {
         didSet { iPSX2Bridge.setAudioMuted(audioMuted) }
     }
 
@@ -89,19 +89,19 @@ final class SettingsStore: @unchecked Sendable {
     // options and reloads the active patch list when they change, so a toggle here shows up in
     // the running game. Writing the INI alone left the switch looking done and doing nothing
     // until the next boot.
-    var enableCheats: Bool {
+    @Published var enableCheats: Bool {
         didSet {
             iPSX2Bridge.setINIBool("EmuCore", key: "EnableCheats", value: enableCheats)
             iPSX2Bridge.applySettingsNow()
         }
     }
-    var enableWidescreenPatches: Bool {
+    @Published var enableWidescreenPatches: Bool {
         didSet {
             iPSX2Bridge.setINIBool("EmuCore", key: "EnableWideScreenPatches", value: enableWidescreenPatches)
             iPSX2Bridge.applySettingsNow()
         }
     }
-    var enableNoInterlacingPatches: Bool {
+    @Published var enableNoInterlacingPatches: Bool {
         didSet {
             iPSX2Bridge.setINIBool("EmuCore", key: "EnableNoInterlacingPatches", value: enableNoInterlacingPatches)
             iPSX2Bridge.applySettingsNow()
@@ -111,108 +111,108 @@ final class SettingsStore: @unchecked Sendable {
     // ── Emulation speed (SPEED) ──
     // Percent rather than float: PCSX2 presents these as 100% / 200% / 50%, and whole numbers
     // keep the stepper from drifting on float round-trips.
-    var normalSpeedPercent: Int {
+    @Published var normalSpeedPercent: Int {
         didSet { iPSX2Bridge.setNormalSpeedPercent(Int32(normalSpeedPercent)) }
     }
-    var turboSpeedPercent: Int {
+    @Published var turboSpeedPercent: Int {
         didSet { iPSX2Bridge.setTurboSpeedPercent(Int32(turboSpeedPercent)) }
     }
-    var slowMotionSpeedPercent: Int {
+    @Published var slowMotionSpeedPercent: Int {
         didSet { iPSX2Bridge.setSlowMotionSpeedPercent(Int32(slowMotionSpeedPercent)) }
     }
 
     /// Direct memory mapping for the EE recompiler (JIT build: on by default).
-    var fastmem: Bool {
+    @Published var fastmem: Bool {
         didSet { iPSX2Bridge.setINIBool("EmuCore/CPU/Recompiler", key: "EnableFastmem", value: fastmem) }
     }
     // Per-game VU1 kernel-HLE acceleration ([EmuCore] EnableGameHLE). On = native T&L for supported
     // games (FF10 / GTA VC / …). Device has no env vars, so this INI toggle is the only switch.
-    var gameHLE: Bool {
+    @Published var gameHLE: Bool {
         didSet { iPSX2Bridge.setINIBool("EmuCore", key: "EnableGameHLE", value: gameHLE) }
     }
 
     // ── Boot ──
-    var fastCDVD: Bool {
+    @Published var fastCDVD: Bool {
         didSet { iPSX2Bridge.setINIBool("EmuCore/Speedhacks", key: "fastCDVD", value: fastCDVD) }
     }
 
     // ── Advanced Speedhacks ──
-    var eeCycleRate: Int {
+    @Published var eeCycleRate: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/Speedhacks", key: "EECycleRate", value: Int32(eeCycleRate)) }
     }
-    var vu1Instant: Bool {
+    @Published var vu1Instant: Bool {
         didSet { iPSX2Bridge.setINIBool("EmuCore/Speedhacks", key: "vu1Instant", value: vu1Instant) }
     }
-    var waitLoop: Bool {
+    @Published var waitLoop: Bool {
         didSet { iPSX2Bridge.setINIBool("EmuCore/Speedhacks", key: "WaitLoop", value: waitLoop) }
     }
-    var intcStat: Bool {
+    @Published var intcStat: Bool {
         didSet { iPSX2Bridge.setINIBool("EmuCore/Speedhacks", key: "IntcStat", value: intcStat) }
     }
     /// EE cycle skip (0-3): skips EE cycles so the CPU emulation does less work.
-    var eeCycleSkip: Int {
+    @Published var eeCycleSkip: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/Speedhacks", key: "EECycleSkip", value: Int32(clamping: eeCycleSkip)) }
     }
     /// MTVU: VU1 on its own thread (needs VU1 JIT). Experimental, off by default.
-    var mtvu: Bool {
+    @Published var mtvu: Bool {
         didSet { iPSX2Bridge.setINIBool("EmuCore/Speedhacks", key: "vuThread", value: mtvu) }
     }
     /// Skip presenting frames identical to the previous one.
-    var skipDuplicateFrames: Bool {
+    @Published var skipDuplicateFrames: Bool {
         didSet { iPSX2Bridge.setINIBool("EmuCore/GS", key: "SkipDuplicateFrames", value: skipDuplicateFrames) }
     }
     /// GSHardwareDownloadMode: 0 Accurate, 1 No Readbacks, 2 Unsynchronized, 3 Disabled.
-    var hwDownloadMode: Int {
+    @Published var hwDownloadMode: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "HWDownloadMode", value: Int32(clamping: hwDownloadMode)) }
     }
 
     // ── Graphics ──
-    var renderer: Int {
+    @Published var renderer: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "Renderer", value: Int32(renderer)) }
     }
-    var upscaleMultiplier: Float {
+    @Published var upscaleMultiplier: Float {
         didSet { iPSX2Bridge.setINIFloat("EmuCore/GS", key: "upscale_multiplier", value: upscaleMultiplier) }
     }
-    var vsyncQueueSize: Int {
+    @Published var vsyncQueueSize: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "VsyncQueueSize", value: Int32(vsyncQueueSize)) }
     }
-    var textureFiltering: Int {
+    @Published var textureFiltering: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "filter", value: Int32(textureFiltering)) }
     }
     // [GFX] Anisotropic / trilinear filtering and shade boost — all live in the shared HW
     // renderer, so they work regardless of CPU engine.
-    var maxAnisotropy: Int {
+    @Published var maxAnisotropy: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "MaxAnisotropy", value: Int32(maxAnisotropy)) }
     }
-    var triFilter: Int {   // TriFiltering: -1 Automatic, 0 Off, 1 PS2, 2 Forced
+    @Published var triFilter: Int {   // TriFiltering: -1 Automatic, 0 Off, 1 PS2, 2 Forced
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "TriFilter", value: Int32(triFilter)) }
     }
-    var shadeBoost: Bool {
+    @Published var shadeBoost: Bool {
         didSet { iPSX2Bridge.setINIBool("EmuCore/GS", key: "ShadeBoost", value: shadeBoost) }
     }
-    var shadeBoostBrightness: Int {
+    @Published var shadeBoostBrightness: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "ShadeBoost_Brightness", value: Int32(shadeBoostBrightness)) }
     }
-    var shadeBoostContrast: Int {
+    @Published var shadeBoostContrast: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "ShadeBoost_Contrast", value: Int32(shadeBoostContrast)) }
     }
-    var shadeBoostSaturation: Int {
+    @Published var shadeBoostSaturation: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "ShadeBoost_Saturation", value: Int32(shadeBoostSaturation)) }
     }
-    var shadeBoostGamma: Int {
+    @Published var shadeBoostGamma: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "ShadeBoost_Gamma", value: Int32(shadeBoostGamma)) }
     }
 
-    var fxaa: Bool {
+    @Published var fxaa: Bool {
         didSet { iPSX2Bridge.setINIBool("EmuCore/GS", key: "fxaa", value: fxaa) }
     }
-    var casMode: Int {
+    @Published var casMode: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "CASMode", value: Int32(casMode)) }
     }
-    var casSharpness: Int {
+    @Published var casSharpness: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "CASSharpness", value: Int32(casSharpness)) }
     }
-    var interlaceMode: Int {
+    @Published var interlaceMode: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "deinterlace_mode", value: Int32(interlaceMode)) }
     }
     /// The core reads AspectRatio by name ("Auto 4:3/3:2", "4:3", …), not by number. Writing the
@@ -228,16 +228,16 @@ final class SettingsStore: @unchecked Sendable {
         return 0
     }
 
-    var aspectRatio: Int {
+    @Published var aspectRatio: Int {
         didSet {
             let i = Self.aspectRatioNames.indices.contains(aspectRatio) ? aspectRatio : 0
             iPSX2Bridge.setINIString("EmuCore/GS", key: "AspectRatio", value: Self.aspectRatioNames[i])
         }
     }
-    var blendingAccuracy: Int {
+    @Published var blendingAccuracy: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "accurate_blending_unit", value: Int32(blendingAccuracy)) }
     }
-    var dithering: Int {
+    @Published var dithering: Int {
         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "dithering_ps2", value: Int32(dithering)) }
     }
 
@@ -248,7 +248,7 @@ final class SettingsStore: @unchecked Sendable {
     // the INI and then re-applies, which is the only combination that both survives a restart
     // and shows up immediately — the overlay used to be poked straight into the live GS config,
     // so it was silently reverted the next time anything reloaded settings.
-    var osdPreset: OsdPreset {
+    @Published var osdPreset: OsdPreset {
         didSet {
             iPSX2Bridge.setINIInt("iPSX2/UI", key: "OsdPreset", value: Int32(osdPreset.rawValue))
             applyOsdPreset(osdPreset)
@@ -259,7 +259,7 @@ final class SettingsStore: @unchecked Sendable {
     /// Stored under the app's own key rather than read back from OsdPerformancePos: hiding the
     /// overlay parks that key at None, so a corner read from it would come back as the default
     /// on the next launch and quietly forget a Top Left choice.
-    var osdCorner: OsdCorner {
+    @Published var osdCorner: OsdCorner {
         didSet {
             iPSX2Bridge.setINIInt("iPSX2/UI", key: "OsdCorner", value: Int32(osdCorner.rawValue))
             writeOsdPosition()
@@ -267,43 +267,43 @@ final class SettingsStore: @unchecked Sendable {
     }
     /// The game's own internal frame rate. Not the same as VPS, which is what actually reached
     /// the screen — a game running at 30 fps internally can still present at 60.
-    var osdShowFPS: Bool {
+    @Published var osdShowFPS: Bool {
         didSet { setOsdFlag("OsdShowFPS", osdShowFPS) }
     }
-    var osdShowVPS: Bool {
+    @Published var osdShowVPS: Bool {
         didSet { setOsdFlag("OsdShowVPS", osdShowVPS) }
     }
-    var osdShowSpeed: Bool {
+    @Published var osdShowSpeed: Bool {
         didSet { setOsdFlag("OsdShowSpeed", osdShowSpeed) }
     }
-    var osdShowCPU: Bool {
+    @Published var osdShowCPU: Bool {
         didSet { setOsdFlag("OsdShowCPU", osdShowCPU) }
     }
-    var osdShowGPU: Bool {
+    @Published var osdShowGPU: Bool {
         didSet { setOsdFlag("OsdShowGPU", osdShowGPU) }
     }
-    var osdShowResolution: Bool {
+    @Published var osdShowResolution: Bool {
         didSet { setOsdFlag("OsdShowResolution", osdShowResolution) }
     }
-    var osdShowGSStats: Bool {
+    @Published var osdShowGSStats: Bool {
         didSet { setOsdFlag("OsdShowGSStats", osdShowGSStats) }
     }
-    var osdShowFrameTimes: Bool {
+    @Published var osdShowFrameTimes: Bool {
         didSet { setOsdFlag("OsdShowFrameTimes", osdShowFrameTimes) }
     }
-    var osdShowVersion: Bool {
+    @Published var osdShowVersion: Bool {
         didSet { setOsdFlag("OsdShowVersion", osdShowVersion) }
     }
-    var osdShowHardwareInfo: Bool {
+    @Published var osdShowHardwareInfo: Bool {
         didSet { setOsdFlag("OsdShowHardwareInfo", osdShowHardwareInfo) }
     }
     /// Fast-forward / pause / recording icons. Defaults ON in the core and is not part of any
     /// preset, so it can show up even with every other item off — which is why it is offered.
-    var osdShowIndicators: Bool {
+    @Published var osdShowIndicators: Bool {
         didSet { setOsdFlag("OsdShowIndicators", osdShowIndicators) }
     }
     /// Text size multiplier for everything the OSD draws.
-    var osdScale: Float {
+    @Published var osdScale: Float {
         didSet {
             iPSX2Bridge.setINIFloat("EmuCore/GS", key: "OsdScale", value: osdScale)
             iPSX2Bridge.applySettingsNow()
@@ -311,16 +311,16 @@ final class SettingsStore: @unchecked Sendable {
     }
 
     // ── Gamepad / UI ──
-    var padOpacity: Float {
+    @Published var padOpacity: Float {
         didSet { iPSX2Bridge.setINIFloat("iPSX2/UI", key: "PadOpacity", value: padOpacity) }
     }
-    var hapticFeedback: Bool {
+    @Published var hapticFeedback: Bool {
         didSet { iPSX2Bridge.setINIBool("iPSX2/UI", key: "HapticFeedback", value: hapticFeedback) }
     }
     /// Whether the on-screen pad is drawn. Lives here rather than in the game view's own state
     /// so that hiding it survives leaving the game, and so it can be turned back on from
     /// Settings by someone who hid it and could not find the way back.
-    var padVisible: Bool {
+    @Published var padVisible: Bool {
         didSet { iPSX2Bridge.setINIBool("iPSX2/UI", key: "PadVisible", value: padVisible) }
     }
 
@@ -479,7 +479,7 @@ final class SettingsStore: @unchecked Sendable {
 
     /// Set while a preset is writing the whole item set, so nine individual writes do not each
     /// dispatch a full configuration reload to the CPU thread. The preset applies once at the end.
-    @ObservationIgnored private var batchingOsdWrites = false
+    private var batchingOsdWrites = false
 
     /// One OSD item. Persists first, then re-reads — see the note on the OSD block above.
     private func setOsdFlag(_ key: String, _ value: Bool) {

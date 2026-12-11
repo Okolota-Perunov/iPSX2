@@ -1,0 +1,856 @@
+--- a/.github/workflows/build-ipa.yml
++++ b/.github/workflows/build-ipa.yml
+@@ -107,7 +107,7 @@
+             -DCMAKE_SYSTEM_NAME=iOS \
+             -DCMAKE_OSX_SYSROOT=iphoneos \
+             -DCMAKE_OSX_ARCHITECTURES=arm64 \
+-            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 \
++            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+             -DiPSX2_REAL_DEVICE=ON \
+             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+@@ -195,13 +195,19 @@
+         run: |
+           set -euo pipefail
+ 
+-          # Search for the .app securely across the whole build/archive directory 
+-          # AND Xcode's DerivedData! CMake + Xcode often isolates archive payloads there.
+-          APP_PATH=$(find "$BUILD_DIR" ~/Library/Developer/Xcode/DerivedData -name "iPSX2*.app" -type d 2>/dev/null | head -1 || true)
+-          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+-            echo "❌ Could not find .app in $BUILD_DIR or DerivedData"
+-            # Just for debugging, let's dump where EVERYTHING is
+-            find /Users/runner -name "iPSX2*.app" -type d 2>/dev/null || true
++          # Use the exact archived product, not an arbitrary DerivedData build.
++          APP_PATH="$ARCHIVE_PATH/Products/Applications/iPSX2.app"
++          test -d "$APP_PATH" || { echo "Archive app missing: $APP_PATH"; exit 1; }
++
++          # Gate this experimental build on its actual binary, not just Info.plist.
++          MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP_PATH/Info.plist")
++          test "$MIN_OS" = "16.0" || { echo "Unexpected MinimumOSVersion: $MIN_OS"; exit 1; }
++          BIN="$APP_PATH/iPSX2"
++          xcrun vtool -show-build "$BIN" | tee /tmp/legacy-build-version.txt
++          grep -Eq '^[[:space:]]*minos 16\.0([[:space:]]|$)' /tmp/legacy-build-version.txt
++          xcrun otool -L "$BIN" | tee /tmp/legacy-dylibs.txt
++          if grep -q 'libswiftObservation' /tmp/legacy-dylibs.txt; then
++            echo "Observation is still linked; legacy build rejected"
+             exit 1
+           fi
+ 
+@@ -234,8 +240,9 @@
+       - name: Verify IPA structure
+         run: |
+           echo "=== IPA internal structure (first 35 entries) ==="
+-          unzip -l "$IPA_PATH" | head -35
+-          unzip -l "$IPA_PATH" | grep -q "Payload/.*\.app/" \
++          unzip -l "$IPA_PATH" > /tmp/legacy-ipa-files.txt
++          head -35 /tmp/legacy-ipa-files.txt
++          grep -q "Payload/.*\.app/" /tmp/legacy-ipa-files.txt \
+             && echo "✅ App bundle found inside Payload" \
+             || (echo "❌ IPA is malformed" && exit 1)
+ 
+--- a/cpp/CMakeLists.txt
++++ b/cpp/CMakeLists.txt
+@@ -23,12 +23,17 @@
+ endif()
+ set(CMAKE_OSX_ARCHITECTURES "arm64")
+ 
++# Legacy default; must be set before project() for all targets.
++if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
++    set(CMAKE_OSX_DEPLOYMENT_TARGET "16.0" CACHE STRING "Minimum iOS version" FORCE)
++endif()
++
+ # Version (single source of truth)
+ set(IPSX2_VERSION_MAJOR 1)
+ set(IPSX2_VERSION_MINOR 0)
+ set(IPSX2_VERSION_PATCH 0)
+ set(IPSX2_VERSION "${IPSX2_VERSION_MAJOR}.${IPSX2_VERSION_MINOR}.${IPSX2_VERSION_PATCH}")
+-set(IPSX2_BUILD_NUMBER 3)
++set(IPSX2_BUILD_NUMBER 4)
+ 
+ # Project Name
+ project(iPSX2 VERSION ${IPSX2_VERSION} LANGUAGES C CXX)
+@@ -217,15 +222,15 @@
+     add_executable(iPSX2 ios_main.mm iPSX2Bridge.mm HostCpuQueue.cpp HostSettings.cpp HostGameList.mm HostSaveState.mm ${SWIFT_SOURCES})
+     set_target_properties(iPSX2 PROPERTIES
+         MACOSX_BUNDLE TRUE
+-        MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.ipsx2.iPSX2"
++        MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.ipsx2.iPSX2.legacy"
+         MACOSX_BUNDLE_BUNDLE_NAME "iPSX2"
+         MACOSX_BUNDLE_BUNDLE_VERSION "${IPSX2_BUILD_NUMBER}"
+         MACOSX_BUNDLE_SHORT_VERSION_STRING "${IPSX2_VERSION}"
+         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_BINARY_DIR}/Info.plist"
+         MACOSX_BUNDLE_EXECUTABLE_NAME "iPSX2"
+-        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "io.github.ipsx2.iPSX2"
++        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "io.github.ipsx2.iPSX2.legacy"
+         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2" # 1=iPhone, 2=iPad
+-        XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "18.0"
++        XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "${CMAKE_OSX_DEPLOYMENT_TARGET}"
+         XCODE_ATTRIBUTE_SDKROOT "${CMAKE_OSX_SYSROOT}"
+         XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "NO"
+         XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Manual"
+--- a/cpp/Info.plist.in
++++ b/cpp/Info.plist.in
+@@ -15,7 +15,7 @@
+     <key>CFBundlePackageType</key>
+     <string>APPL</string>
+     <key>CFBundleDisplayName</key>
+-    <string>iPSX2</string>
++    <string>iPSX2 Legacy</string>
+     <key>CFBundleShortVersionString</key>
+     <string>@IPSX2_VERSION@</string>
+     <key>CFBundleVersion</key>
+--- a/swift/Models/AppState.swift
++++ b/swift/Models/AppState.swift
+@@ -2,9 +2,9 @@
+ // SPDX-License-Identifier: GPL-3.0+
+ 
+ import SwiftUI
++import Combine
+ 
+-@Observable
+-final class AppState: @unchecked Sendable {
++final class AppState: ObservableObject, @unchecked Sendable {
+     static let shared = AppState()
+ 
+     enum Screen {
+@@ -12,18 +12,18 @@
+         case playing
+     }
+ 
+-    var currentScreen: Screen = .menu
+-    var selectedTab: Int = 0
+-    var runningGameName: String? = nil
++    @Published var currentScreen: Screen = .menu
++    @Published var selectedTab: Int = 0
++    @Published var runningGameName: String? = nil
+     /// [F8] Absolute path of the running entry, when it came from the game list. Titles are not
+     /// unique (and are localised), so the path is what identifies "this row is running".
+-    var runningGamePath: String? = nil
+-    var hideStatusBar: Bool = false
++    @Published var runningGamePath: String? = nil
++    @Published var hideStatusBar: Bool = false
+ 
+-    @ObservationIgnored private var pendingBootAction: (() -> Void)?
+-    @ObservationIgnored private var shutdownObserver: NSObjectProtocol?
++    private var pendingBootAction: (() -> Void)?
++    private var shutdownObserver: NSObjectProtocol?
+ 
+-    @ObservationIgnored private var autoBootObserver: NSObjectProtocol?
++    private var autoBootObserver: NSObjectProtocol?
+ 
+     private init() {
+         shutdownObserver = NotificationCenter.default.addObserver(
+--- a/swift/Models/EmulatorBridge.swift
++++ b/swift/Models/EmulatorBridge.swift
+@@ -12,15 +12,14 @@
+     case suspended = "Suspended"
+ }
+ 
+-@Observable
+-final class EmulatorBridge: @unchecked Sendable {
++final class EmulatorBridge: ObservableObject, @unchecked Sendable {
+     static let shared = EmulatorBridge()
+ 
+-    var state: EmulatorState = .stopped
+-    var lastSaveDate: Date? = nil
+-    var lastSaveSuccess: Bool = true
+-    var biosName: String = "Unknown"
+-    var buildVersion: String = ""
++    @Published var state: EmulatorState = .stopped
++    @Published var lastSaveDate: Date? = nil
++    @Published var lastSaveSuccess: Bool = true
++    @Published var biosName: String = "Unknown"
++    @Published var buildVersion: String = ""
+ 
+     private init() {
+         biosName = iPSX2Bridge.biosName()
+--- a/swift/Models/FileImportHandler.swift
++++ b/swift/Models/FileImportHandler.swift
+@@ -2,13 +2,13 @@
+ // SPDX-License-Identifier: GPL-3.0+
+ 
+ import SwiftUI
++import Combine
+ import UniformTypeIdentifiers
+ 
+-@Observable
+-final class FileImportHandler: @unchecked Sendable {
++final class FileImportHandler: ObservableObject, @unchecked Sendable {
+     static let shared = FileImportHandler()
+ 
+-    var lastImportMessage: String?
++    @Published var lastImportMessage: String? = nil
+     var showImportAlert = false
+ 
+     private static let biosExtensions: Set<String> = ["bin", "rom"]
+--- a/swift/Models/PadLayoutStore.swift
++++ b/swift/Models/PadLayoutStore.swift
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-3.0+
+ 
+ import SwiftUI
++import Combine
+ 
+ struct PadGroupPosition {
+     var x: CGFloat
+@@ -9,14 +10,13 @@
+     var scale: CGFloat
+ }
+ 
+-@Observable
+-final class PadLayoutStore: @unchecked Sendable {
++final class PadLayoutStore: ObservableObject, @unchecked Sendable {
+     static let shared = PadLayoutStore()
+ 
+     static let groupIDs = ["dpad", "action", "l1", "l2", "r1", "r2", "lstick", "rstick", "select", "start"]
+ 
+-    var portrait: [String: PadGroupPosition] = [:]
+-    var landscape: [String: PadGroupPosition] = [:]
++    @Published var portrait: [String: PadGroupPosition] = [:]
++    @Published var landscape: [String: PadGroupPosition] = [:]
+ 
+     // MARK: - Default positions (derived from current hardcoded layout)
+ 
+--- a/swift/Models/ScanFolderStore.swift
++++ b/swift/Models/ScanFolderStore.swift
+@@ -12,16 +12,16 @@
+ // has no idea any of this is happening.
+ 
+ import Foundation
++import Combine
+ 
+-@Observable
+-final class ScanFolderStore: @unchecked Sendable {
++final class ScanFolderStore: ObservableObject, @unchecked Sendable {
+     static let shared = ScanFolderStore()
+ 
+     private static let bookmarksKey = "gameScanFolderBookmarks"
+     private static let recursiveKey = "gameScanFolderRecursive"
+ 
+     /// Resolved path -> the URL whose scope we are holding open, so it stays retained.
+-    private var open: [String: URL] = [:]
++    @Published private var open: [String: URL] = [:]
+ 
+     private init() {}
+ 
+--- a/swift/Models/SettingsStore.swift
++++ b/swift/Models/SettingsStore.swift
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-3.0+
+ 
+ import SwiftUI
++import Combine
+ 
+ /// [P51] OSD preset levels
+ enum OsdPreset: Int, CaseIterable {
+@@ -54,31 +55,30 @@
+     }
+ }
+ 
+-@Observable
+-final class SettingsStore: @unchecked Sendable {
++final class SettingsStore: ObservableObject, @unchecked Sendable {
+     static let shared = SettingsStore()
+ 
+     // ── Emulator / CPU ──
+-    var eeMode: CpuMode {
++    @Published var eeMode: CpuMode {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/CPU", key: "CoreType", value: eeMode == .jit ? 0 : 1) }
+     }
+-    var iopMode: CpuMode {
++    @Published var iopMode: CpuMode {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/CPU/Recompiler", key: "EnableIOP", value: iopMode == .jit) }
+     }
+-    var vu0Mode: CpuMode {
++    @Published var vu0Mode: CpuMode {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/CPU/Recompiler", key: "EnableVU0", value: vu0Mode == .jit) }
+     }
+-    var vu1Mode: CpuMode {
++    @Published var vu1Mode: CpuMode {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/CPU/Recompiler", key: "EnableVU1", value: vu1Mode == .jit) }
+     }
+-    var fastBoot: Bool {
++    @Published var fastBoot: Bool {
+         didSet { iPSX2Bridge.setINIBool("GameISO", key: "FastBoot", value: fastBoot) }
+     }
+     // ── Audio (AUDIO) ──
+-    var audioVolume: Int {
++    @Published var audioVolume: Int {
+         didSet { iPSX2Bridge.setAudioVolume(Int32(audioVolume)) }
+     }
+-    var audioMuted: Bool {
++    @Published var audioMuted: Bool {
+         didSet { iPSX2Bridge.setAudioMuted(audioMuted) }
+     }
+ 
+@@ -89,19 +89,19 @@
+     // options and reloads the active patch list when they change, so a toggle here shows up in
+     // the running game. Writing the INI alone left the switch looking done and doing nothing
+     // until the next boot.
+-    var enableCheats: Bool {
++    @Published var enableCheats: Bool {
+         didSet {
+             iPSX2Bridge.setINIBool("EmuCore", key: "EnableCheats", value: enableCheats)
+             iPSX2Bridge.applySettingsNow()
+         }
+     }
+-    var enableWidescreenPatches: Bool {
++    @Published var enableWidescreenPatches: Bool {
+         didSet {
+             iPSX2Bridge.setINIBool("EmuCore", key: "EnableWideScreenPatches", value: enableWidescreenPatches)
+             iPSX2Bridge.applySettingsNow()
+         }
+     }
+-    var enableNoInterlacingPatches: Bool {
++    @Published var enableNoInterlacingPatches: Bool {
+         didSet {
+             iPSX2Bridge.setINIBool("EmuCore", key: "EnableNoInterlacingPatches", value: enableNoInterlacingPatches)
+             iPSX2Bridge.applySettingsNow()
+@@ -111,108 +111,108 @@
+     // ── Emulation speed (SPEED) ──
+     // Percent rather than float: PCSX2 presents these as 100% / 200% / 50%, and whole numbers
+     // keep the stepper from drifting on float round-trips.
+-    var normalSpeedPercent: Int {
++    @Published var normalSpeedPercent: Int {
+         didSet { iPSX2Bridge.setNormalSpeedPercent(Int32(normalSpeedPercent)) }
+     }
+-    var turboSpeedPercent: Int {
++    @Published var turboSpeedPercent: Int {
+         didSet { iPSX2Bridge.setTurboSpeedPercent(Int32(turboSpeedPercent)) }
+     }
+-    var slowMotionSpeedPercent: Int {
++    @Published var slowMotionSpeedPercent: Int {
+         didSet { iPSX2Bridge.setSlowMotionSpeedPercent(Int32(slowMotionSpeedPercent)) }
+     }
+ 
+     /// Direct memory mapping for the EE recompiler (JIT build: on by default).
+-    var fastmem: Bool {
++    @Published var fastmem: Bool {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/CPU/Recompiler", key: "EnableFastmem", value: fastmem) }
+     }
+     // Per-game VU1 kernel-HLE acceleration ([EmuCore] EnableGameHLE). On = native T&L for supported
+     // games (FF10 / GTA VC / …). Device has no env vars, so this INI toggle is the only switch.
+-    var gameHLE: Bool {
++    @Published var gameHLE: Bool {
+         didSet { iPSX2Bridge.setINIBool("EmuCore", key: "EnableGameHLE", value: gameHLE) }
+     }
+ 
+     // ── Boot ──
+-    var fastCDVD: Bool {
++    @Published var fastCDVD: Bool {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/Speedhacks", key: "fastCDVD", value: fastCDVD) }
+     }
+ 
+     // ── Advanced Speedhacks ──
+-    var eeCycleRate: Int {
++    @Published var eeCycleRate: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/Speedhacks", key: "EECycleRate", value: Int32(eeCycleRate)) }
+     }
+-    var vu1Instant: Bool {
++    @Published var vu1Instant: Bool {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/Speedhacks", key: "vu1Instant", value: vu1Instant) }
+     }
+-    var waitLoop: Bool {
++    @Published var waitLoop: Bool {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/Speedhacks", key: "WaitLoop", value: waitLoop) }
+     }
+-    var intcStat: Bool {
++    @Published var intcStat: Bool {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/Speedhacks", key: "IntcStat", value: intcStat) }
+     }
+     /// EE cycle skip (0-3): skips EE cycles so the CPU emulation does less work.
+-    var eeCycleSkip: Int {
++    @Published var eeCycleSkip: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/Speedhacks", key: "EECycleSkip", value: Int32(clamping: eeCycleSkip)) }
+     }
+     /// MTVU: VU1 on its own thread (needs VU1 JIT). Experimental, off by default.
+-    var mtvu: Bool {
++    @Published var mtvu: Bool {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/Speedhacks", key: "vuThread", value: mtvu) }
+     }
+     /// Skip presenting frames identical to the previous one.
+-    var skipDuplicateFrames: Bool {
++    @Published var skipDuplicateFrames: Bool {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/GS", key: "SkipDuplicateFrames", value: skipDuplicateFrames) }
+     }
+     /// GSHardwareDownloadMode: 0 Accurate, 1 No Readbacks, 2 Unsynchronized, 3 Disabled.
+-    var hwDownloadMode: Int {
++    @Published var hwDownloadMode: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "HWDownloadMode", value: Int32(clamping: hwDownloadMode)) }
+     }
+ 
+     // ── Graphics ──
+-    var renderer: Int {
++    @Published var renderer: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "Renderer", value: Int32(renderer)) }
+     }
+-    var upscaleMultiplier: Float {
++    @Published var upscaleMultiplier: Float {
+         didSet { iPSX2Bridge.setINIFloat("EmuCore/GS", key: "upscale_multiplier", value: upscaleMultiplier) }
+     }
+-    var vsyncQueueSize: Int {
++    @Published var vsyncQueueSize: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "VsyncQueueSize", value: Int32(vsyncQueueSize)) }
+     }
+-    var textureFiltering: Int {
++    @Published var textureFiltering: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "filter", value: Int32(textureFiltering)) }
+     }
+     // [GFX] Anisotropic / trilinear filtering and shade boost — all live in the shared HW
+     // renderer, so they work regardless of CPU engine.
+-    var maxAnisotropy: Int {
++    @Published var maxAnisotropy: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "MaxAnisotropy", value: Int32(maxAnisotropy)) }
+     }
+-    var triFilter: Int {   // TriFiltering: -1 Automatic, 0 Off, 1 PS2, 2 Forced
++    @Published var triFilter: Int {   // TriFiltering: -1 Automatic, 0 Off, 1 PS2, 2 Forced
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "TriFilter", value: Int32(triFilter)) }
+     }
+-    var shadeBoost: Bool {
++    @Published var shadeBoost: Bool {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/GS", key: "ShadeBoost", value: shadeBoost) }
+     }
+-    var shadeBoostBrightness: Int {
++    @Published var shadeBoostBrightness: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "ShadeBoost_Brightness", value: Int32(shadeBoostBrightness)) }
+     }
+-    var shadeBoostContrast: Int {
++    @Published var shadeBoostContrast: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "ShadeBoost_Contrast", value: Int32(shadeBoostContrast)) }
+     }
+-    var shadeBoostSaturation: Int {
++    @Published var shadeBoostSaturation: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "ShadeBoost_Saturation", value: Int32(shadeBoostSaturation)) }
+     }
+-    var shadeBoostGamma: Int {
++    @Published var shadeBoostGamma: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "ShadeBoost_Gamma", value: Int32(shadeBoostGamma)) }
+     }
+ 
+-    var fxaa: Bool {
++    @Published var fxaa: Bool {
+         didSet { iPSX2Bridge.setINIBool("EmuCore/GS", key: "fxaa", value: fxaa) }
+     }
+-    var casMode: Int {
++    @Published var casMode: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "CASMode", value: Int32(casMode)) }
+     }
+-    var casSharpness: Int {
++    @Published var casSharpness: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "CASSharpness", value: Int32(casSharpness)) }
+     }
+-    var interlaceMode: Int {
++    @Published var interlaceMode: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "deinterlace_mode", value: Int32(interlaceMode)) }
+     }
+     /// The core reads AspectRatio by name ("Auto 4:3/3:2", "4:3", …), not by number. Writing the
+@@ -228,16 +228,16 @@
+         return 0
+     }
+ 
+-    var aspectRatio: Int {
++    @Published var aspectRatio: Int {
+         didSet {
+             let i = Self.aspectRatioNames.indices.contains(aspectRatio) ? aspectRatio : 0
+             iPSX2Bridge.setINIString("EmuCore/GS", key: "AspectRatio", value: Self.aspectRatioNames[i])
+         }
+     }
+-    var blendingAccuracy: Int {
++    @Published var blendingAccuracy: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "accurate_blending_unit", value: Int32(blendingAccuracy)) }
+     }
+-    var dithering: Int {
++    @Published var dithering: Int {
+         didSet { iPSX2Bridge.setINIInt("EmuCore/GS", key: "dithering_ps2", value: Int32(dithering)) }
+     }
+ 
+@@ -248,7 +248,7 @@
+     // the INI and then re-applies, which is the only combination that both survives a restart
+     // and shows up immediately — the overlay used to be poked straight into the live GS config,
+     // so it was silently reverted the next time anything reloaded settings.
+-    var osdPreset: OsdPreset {
++    @Published var osdPreset: OsdPreset {
+         didSet {
+             iPSX2Bridge.setINIInt("iPSX2/UI", key: "OsdPreset", value: Int32(osdPreset.rawValue))
+             applyOsdPreset(osdPreset)
+@@ -259,7 +259,7 @@
+     /// Stored under the app's own key rather than read back from OsdPerformancePos: hiding the
+     /// overlay parks that key at None, so a corner read from it would come back as the default
+     /// on the next launch and quietly forget a Top Left choice.
+-    var osdCorner: OsdCorner {
++    @Published var osdCorner: OsdCorner {
+         didSet {
+             iPSX2Bridge.setINIInt("iPSX2/UI", key: "OsdCorner", value: Int32(osdCorner.rawValue))
+             writeOsdPosition()
+@@ -267,43 +267,43 @@
+     }
+     /// The game's own internal frame rate. Not the same as VPS, which is what actually reached
+     /// the screen — a game running at 30 fps internally can still present at 60.
+-    var osdShowFPS: Bool {
++    @Published var osdShowFPS: Bool {
+         didSet { setOsdFlag("OsdShowFPS", osdShowFPS) }
+     }
+-    var osdShowVPS: Bool {
++    @Published var osdShowVPS: Bool {
+         didSet { setOsdFlag("OsdShowVPS", osdShowVPS) }
+     }
+-    var osdShowSpeed: Bool {
++    @Published var osdShowSpeed: Bool {
+         didSet { setOsdFlag("OsdShowSpeed", osdShowSpeed) }
+     }
+-    var osdShowCPU: Bool {
++    @Published var osdShowCPU: Bool {
+         didSet { setOsdFlag("OsdShowCPU", osdShowCPU) }
+     }
+-    var osdShowGPU: Bool {
++    @Published var osdShowGPU: Bool {
+         didSet { setOsdFlag("OsdShowGPU", osdShowGPU) }
+     }
+-    var osdShowResolution: Bool {
++    @Published var osdShowResolution: Bool {
+         didSet { setOsdFlag("OsdShowResolution", osdShowResolution) }
+     }
+-    var osdShowGSStats: Bool {
++    @Published var osdShowGSStats: Bool {
+         didSet { setOsdFlag("OsdShowGSStats", osdShowGSStats) }
+     }
+-    var osdShowFrameTimes: Bool {
++    @Published var osdShowFrameTimes: Bool {
+         didSet { setOsdFlag("OsdShowFrameTimes", osdShowFrameTimes) }
+     }
+-    var osdShowVersion: Bool {
++    @Published var osdShowVersion: Bool {
+         didSet { setOsdFlag("OsdShowVersion", osdShowVersion) }
+     }
+-    var osdShowHardwareInfo: Bool {
++    @Published var osdShowHardwareInfo: Bool {
+         didSet { setOsdFlag("OsdShowHardwareInfo", osdShowHardwareInfo) }
+     }
+     /// Fast-forward / pause / recording icons. Defaults ON in the core and is not part of any
+     /// preset, so it can show up even with every other item off — which is why it is offered.
+-    var osdShowIndicators: Bool {
++    @Published var osdShowIndicators: Bool {
+         didSet { setOsdFlag("OsdShowIndicators", osdShowIndicators) }
+     }
+     /// Text size multiplier for everything the OSD draws.
+-    var osdScale: Float {
++    @Published var osdScale: Float {
+         didSet {
+             iPSX2Bridge.setINIFloat("EmuCore/GS", key: "OsdScale", value: osdScale)
+             iPSX2Bridge.applySettingsNow()
+@@ -311,16 +311,16 @@
+     }
+ 
+     // ── Gamepad / UI ──
+-    var padOpacity: Float {
++    @Published var padOpacity: Float {
+         didSet { iPSX2Bridge.setINIFloat("iPSX2/UI", key: "PadOpacity", value: padOpacity) }
+     }
+-    var hapticFeedback: Bool {
++    @Published var hapticFeedback: Bool {
+         didSet { iPSX2Bridge.setINIBool("iPSX2/UI", key: "HapticFeedback", value: hapticFeedback) }
+     }
+     /// Whether the on-screen pad is drawn. Lives here rather than in the game view's own state
+     /// so that hiding it survives leaving the game, and so it can be turned back on from
+     /// Settings by someone who hid it and could not find the way back.
+-    var padVisible: Bool {
++    @Published var padVisible: Bool {
+         didSet { iPSX2Bridge.setINIBool("iPSX2/UI", key: "PadVisible", value: padVisible) }
+     }
+ 
+@@ -479,7 +479,7 @@
+ 
+     /// Set while a preset is writing the whole item set, so nine individual writes do not each
+     /// dispatch a full configuration reload to the CPU thread. The preset applies once at the end.
+-    @ObservationIgnored private var batchingOsdWrites = false
++    private var batchingOsdWrites = false
+ 
+     /// One OSD item. Persists first, then re-reads — see the note on the OSD block above.
+     private func setOsdFlag(_ key: String, _ value: Bool) {
+--- a/swift/Views/BIOSListView.swift
++++ b/swift/Views/BIOSListView.swift
+@@ -22,7 +22,7 @@
+             }
+             .navigationTitle("BIOS")
+             .toolbar {
+-                ToolbarItem(placement: .topBarTrailing) {
++                ToolbarItem(placement: .navigationBarTrailing) {
+                     Button { loadBIOSes() } label: {
+                         Image(systemName: "arrow.clockwise")
+                     }
+--- a/swift/Views/CoverDownloadView.swift
++++ b/swift/Views/CoverDownloadView.swift
+@@ -174,7 +174,7 @@
+             .navigationTitle("Download Covers")
+             .navigationBarTitleDisplayMode(.inline)
+             .toolbar {
+-                ToolbarItem(placement: .topBarTrailing) {
++                ToolbarItem(placement: .navigationBarTrailing) {
+                     Button("Done") { dismiss() }.disabled(running)
+                 }
+             }
+--- a/swift/Views/GameListView.swift
++++ b/swift/Views/GameListView.swift
+@@ -72,7 +72,7 @@
+ 
+ struct GameListView: View {
+     @State private var games: [GameEntry] = []
+-    @State private var appState = AppState.shared
++    @ObservedObject private var appState = AppState.shared
+     @State private var showRestartAlert = false
+     @State private var showStopAlert = false
+     @State private var pendingEntry: GameEntry? = nil
+@@ -164,7 +164,7 @@
+ 
+     @ToolbarContentBuilder
+     private var toolbarContent: some ToolbarContent {
+-        ToolbarItem(placement: .topBarTrailing) {
++        ToolbarItem(placement: .navigationBarTrailing) {
+             Button { refresh(invalidateCache: true) } label: {
+                 if isRefreshing {
+                     ProgressView()
+@@ -174,14 +174,14 @@
+             }
+             .disabled(isRefreshing)
+         }
+-        ToolbarItem(placement: .topBarTrailing) {
++        ToolbarItem(placement: .navigationBarTrailing) {
+             Button {
+                 layoutRaw = (layout == .list ? GameListLayout.grid : GameListLayout.list).rawValue
+             } label: {
+                 Image(systemName: layout == .list ? "square.grid.2x2" : "list.bullet")
+             }
+         }
+-        ToolbarItem(placement: .topBarTrailing) {
++        ToolbarItem(placement: .navigationBarTrailing) {
+             Menu {
+                 Button {
+                     showCoverDownload = true
+@@ -194,7 +194,7 @@
+                 Image(systemName: "ellipsis.circle")
+             }
+         }
+-        ToolbarItem(placement: .topBarLeading) {
++        ToolbarItem(placement: .navigationBarLeading) {
+             if iPSX2Bridge.hasBIOS() {
+                 Button("BIOS Only") {
+                     if appState.runningGameName == "BIOS" {
+--- a/swift/Views/GameScreenView.swift
++++ b/swift/Views/GameScreenView.swift
+@@ -4,8 +4,8 @@
+ import SwiftUI
+ 
+ struct GameScreenView: View {
+-    @State private var appState = AppState.shared
+-    @State private var settings = SettingsStore.shared
++    @ObservedObject private var appState = AppState.shared
++    @ObservedObject private var settings = SettingsStore.shared
+     @State private var fullScreen = false
+     @State private var showSaveStates = false
+     @State private var limiter: iPSX2LimiterMode = .normal
+@@ -46,7 +46,7 @@
+                 }
+             }
+         }
+-        .onChange(of: fullScreen) { _, newValue in
++        .onChange(of: fullScreen) { newValue in
+             iPSX2Bridge.setFullScreen(newValue)
+         }
+         .sheet(isPresented: $showSaveStates) {
+@@ -57,7 +57,7 @@
+             paused = iPSX2Bridge.isPaused()
+             if settings.osdPreset != .off { lastOsdPreset = settings.osdPreset }
+         }
+-        .onChange(of: settings.osdPreset) { _, newValue in
++        .onChange(of: settings.osdPreset) { newValue in
+             if newValue != .off { lastOsdPreset = newValue }
+         }
+     }
+--- a/swift/Views/RootView.swift
++++ b/swift/Views/RootView.swift
+@@ -4,8 +4,8 @@
+ import SwiftUI
+ 
+ struct RootView: View {
+-    @State private var appState = AppState.shared
+-    @State private var fileImporter = FileImportHandler.shared
++    @ObservedObject private var appState = AppState.shared
++    @ObservedObject private var fileImporter = FileImportHandler.shared
+ 
+     var body: some View {
+         ZStack {
+@@ -30,7 +30,7 @@
+ }
+ 
+ struct MenuTabView: View {
+-    @State private var appState = AppState.shared
++    @ObservedObject private var appState = AppState.shared
+     @State private var selectedTab = 0
+ 
+     var body: some View {
+--- a/swift/Views/SaveStateView.swift
++++ b/swift/Views/SaveStateView.swift
+@@ -70,7 +70,7 @@
+             .navigationTitle("Save States")
+             .navigationBarTitleDisplayMode(.inline)
+             .toolbar {
+-                ToolbarItem(placement: .topBarTrailing) {
++                ToolbarItem(placement: .navigationBarTrailing) {
+                     Button("Done") { dismiss() }
+                 }
+             }
+@@ -161,7 +161,7 @@
+                     .padding(.top, 4)
+             }
+         }
+-        .animation(.snappy, value: banner)
++        .animation(.easeInOut(duration: 0.2), value: banner)
+     }
+ 
+     private func slotCard(_ slot: SaveStateSlot) -> some View {
+--- a/swift/Views/Settings/AudioSettingsView.swift
++++ b/swift/Views/Settings/AudioSettingsView.swift
+@@ -7,7 +7,7 @@
+ import SwiftUI
+ 
+ struct AudioSettingsView: View {
+-    @State private var settings = SettingsStore.shared
++    @ObservedObject private var settings = SettingsStore.shared
+ 
+     var body: some View {
+         Form {
+--- a/swift/Views/Settings/EmulatorSettingsView.swift
++++ b/swift/Views/Settings/EmulatorSettingsView.swift
+@@ -7,7 +7,7 @@
+ import SwiftUI
+ 
+ struct EmulatorSettingsView: View {
+-    @State private var settings = SettingsStore.shared
++    @ObservedObject private var settings = SettingsStore.shared
+ 
+     var body: some View {
+         Form {
+--- a/swift/Views/Settings/GamepadSettingsView.swift
++++ b/swift/Views/Settings/GamepadSettingsView.swift
+@@ -50,7 +50,7 @@
+ }
+ 
+ struct GamepadSettingsView: View {
+-    @State private var settings = SettingsStore.shared
++    @ObservedObject private var settings = SettingsStore.shared
+     @State private var capturingIndex: Int? = nil
+     @State private var mappingVersion = 0
+     @State private var pollTimer: Timer? = nil
+--- a/swift/Views/Settings/GraphicsSettingsView.swift
++++ b/swift/Views/Settings/GraphicsSettingsView.swift
+@@ -8,7 +8,7 @@
+ import SwiftUI
+ 
+ struct GraphicsSettingsView: View {
+-    @State private var settings = SettingsStore.shared
++    @ObservedObject private var settings = SettingsStore.shared
+ 
+     var body: some View {
+         Form {
+--- a/swift/Views/Settings/OverlaySettingsView.swift
++++ b/swift/Views/Settings/OverlaySettingsView.swift
+@@ -8,7 +8,7 @@
+ import SwiftUI
+ 
+ struct OverlaySettingsView: View {
+-    @State private var settings = SettingsStore.shared
++    @ObservedObject private var settings = SettingsStore.shared
+ 
+     var body: some View {
+         Form {
+--- a/swift/Views/Settings/PadLayoutEditView.swift
++++ b/swift/Views/Settings/PadLayoutEditView.swift
+@@ -4,7 +4,7 @@
+ import SwiftUI
+ 
+ struct PadLayoutEditView: View {
+-    @State private var layout = PadLayoutStore.shared
++    @ObservedObject private var layout = PadLayoutStore.shared
+     @State private var editLandscape = false
+     @Environment(\.dismiss) private var dismiss
+ 
+@@ -182,7 +182,7 @@
+     let areaH: CGFloat
+     let isLandscape: Bool
+ 
+-    @State private var layout = PadLayoutStore.shared
++    @ObservedObject private var layout = PadLayoutStore.shared
+     @State private var dragOffset: CGSize = .zero
+     @State private var currentScale: CGFloat = 1.0
+ 
+@@ -229,10 +229,10 @@
+                 }
+         )
+         .simultaneousGesture(
+-            MagnifyGesture()
+-                .onChanged { v in currentScale = v.magnification }
++            MagnificationGesture()
++                .onChanged { v in currentScale = v }
+                 .onEnded { v in
+-                    let newScale = (pos.scale * v.magnification).clamped(0.5, 2.0)
++                    let newScale = (pos.scale * v).clamped(0.5, 2.0)
+                     updateScale(newScale)
+                     currentScale = 1.0
+                 }
+--- a/swift/Views/Settings/PatchSettingsView.swift
++++ b/swift/Views/Settings/PatchSettingsView.swift
+@@ -11,7 +11,7 @@
+ import SwiftUI
+ 
+ struct PatchSettingsView: View {
+-    @State private var settings = SettingsStore.shared
++    @ObservedObject private var settings = SettingsStore.shared
+     @AppStorage(CheatCollection.enabledKey) private var findCheatsOnline = true
+ 
+     var body: some View {
+--- a/swift/Views/Settings/VirtualPadSettingsView.swift
++++ b/swift/Views/Settings/VirtualPadSettingsView.swift
+@@ -4,7 +4,7 @@
+ import SwiftUI
+ 
+ struct VirtualPadSettingsView: View {
+-    @State private var settings = SettingsStore.shared
++    @ObservedObject private var settings = SettingsStore.shared
+     @State private var showLayoutEditor = false
+ 
+     var body: some View {
+--- a/swift/Views/Tweaks/GameTweaksView.swift
++++ b/swift/Views/Tweaks/GameTweaksView.swift
+@@ -15,7 +15,7 @@
+     let game: GameEntry
+ 
+     /// Bumped after every write so the body re-reads the bridge. The values live in an INI, not
+-    /// in Swift state, so there is nothing for @Observable to watch.
++    /// in Swift state, so there is nothing for ObservableObject to publish.
+     @State private var revision = 0
+     @State private var showResetAlert = false
+ 
+--- a/swift/Views/Tweaks/TweaksListView.swift
++++ b/swift/Views/Tweaks/TweaksListView.swift
+@@ -7,7 +7,7 @@
+ 
+ struct TweaksListView: View {
+     @State private var games: [GameEntry] = []
+-    @State private var appState = AppState.shared
++    @ObservedObject private var appState = AppState.shared
+     @State private var search = ""
+ 
+     private var sortedGames: [GameEntry] {
+--- a/swift/Views/VirtualControllerView.swift
++++ b/swift/Views/VirtualControllerView.swift
+@@ -19,8 +19,8 @@
+ }
+ 
+ struct VirtualControllerView: View {
+-    @State private var settings = SettingsStore.shared
+-    @State private var layout = PadLayoutStore.shared
++    @ObservedObject private var settings = SettingsStore.shared
++    @ObservedObject private var layout = PadLayoutStore.shared
+     var isLandscape: Bool = false
+ 
+     // A004: Scale buttons based on screen width (baseline: iPhone 15 = 393pt width)

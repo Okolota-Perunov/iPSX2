@@ -7,7 +7,7 @@ import SwiftUI
 
 struct TweaksListView: View {
     @State private var games: [GameEntry] = []
-    @State private var appState = AppState.shared
+    @ObservedObject private var appState = AppState.shared
     @State private var search = ""
 
     private var sortedGames: [GameEntry] {

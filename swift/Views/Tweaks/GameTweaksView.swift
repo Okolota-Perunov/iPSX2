@@ -15,7 +15,7 @@ struct GameTweaksView: View {
     let game: GameEntry
 
     /// Bumped after every write so the body re-reads the bridge. The values live in an INI, not
-    /// in Swift state, so there is nothing for @Observable to watch.
+    /// in Swift state, so there is nothing for ObservableObject to publish.
     @State private var revision = 0
     @State private var showResetAlert = false
 

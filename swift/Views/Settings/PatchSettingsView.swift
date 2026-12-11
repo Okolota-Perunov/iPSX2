@@ -11,7 +11,7 @@
 import SwiftUI
 
 struct PatchSettingsView: View {
-    @State private var settings = SettingsStore.shared
+    @ObservedObject private var settings = SettingsStore.shared
     @AppStorage(CheatCollection.enabledKey) private var findCheatsOnline = true
 
     var body: some View {

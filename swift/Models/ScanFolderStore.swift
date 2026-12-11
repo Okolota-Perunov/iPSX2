@@ -12,16 +12,16 @@
 // has no idea any of this is happening.
 
 import Foundation
+import Combine
 
-@Observable
-final class ScanFolderStore: @unchecked Sendable {
+final class ScanFolderStore: ObservableObject, @unchecked Sendable {
     static let shared = ScanFolderStore()
 
     private static let bookmarksKey = "gameScanFolderBookmarks"
     private static let recursiveKey = "gameScanFolderRecursive"
 
     /// Resolved path -> the URL whose scope we are holding open, so it stays retained.
-    private var open: [String: URL] = [:]
+    @Published private var open: [String: URL] = [:]
 
     private init() {}
 

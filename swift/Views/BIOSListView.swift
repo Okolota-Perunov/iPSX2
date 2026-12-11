@@ -22,7 +22,7 @@ struct BIOSListView: View {
             }
             .navigationTitle("BIOS")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button { loadBIOSes() } label: {
                         Image(systemName: "arrow.clockwise")
                     }

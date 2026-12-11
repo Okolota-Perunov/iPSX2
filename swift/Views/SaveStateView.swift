@@ -70,7 +70,7 @@ struct SaveStateView: View {
             .navigationTitle("Save States")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Done") { dismiss() }
                 }
             }
@@ -161,7 +161,7 @@ struct SaveStateView: View {
                     .padding(.top, 4)
             }
         }
-        .animation(.snappy, value: banner)
+        .animation(.easeInOut(duration: 0.2), value: banner)
     }
 
     private func slotCard(_ slot: SaveStateSlot) -> some View {

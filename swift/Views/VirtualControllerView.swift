@@ -19,8 +19,8 @@ enum HapticManager {
 }
 
 struct VirtualControllerView: View {
-    @State private var settings = SettingsStore.shared
-    @State private var layout = PadLayoutStore.shared
+    @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var layout = PadLayoutStore.shared
     var isLandscape: Bool = false
 
     // A004: Scale buttons based on screen width (baseline: iPhone 15 = 393pt width)

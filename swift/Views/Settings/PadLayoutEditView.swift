@@ -4,7 +4,7 @@
 import SwiftUI
 
 struct PadLayoutEditView: View {
-    @State private var layout = PadLayoutStore.shared
+    @ObservedObject private var layout = PadLayoutStore.shared
     @State private var editLandscape = false
     @Environment(\.dismiss) private var dismiss
 
@@ -182,7 +182,7 @@ private struct DraggableGroup: View {
     let areaH: CGFloat
     let isLandscape: Bool
 
-    @State private var layout = PadLayoutStore.shared
+    @ObservedObject private var layout = PadLayoutStore.shared
     @State private var dragOffset: CGSize = .zero
     @State private var currentScale: CGFloat = 1.0
 
@@ -229,10 +229,10 @@ private struct DraggableGroup: View {
                 }
         )
         .simultaneousGesture(
-            MagnifyGesture()
-                .onChanged { v in currentScale = v.magnification }
+            MagnificationGesture()
+                .onChanged { v in currentScale = v }
                 .onEnded { v in
-                    let newScale = (pos.scale * v.magnification).clamped(0.5, 2.0)
+                    let newScale = (pos.scale * v).clamped(0.5, 2.0)
                     updateScale(newScale)
                     currentScale = 1.0
                 }

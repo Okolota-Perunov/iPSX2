@@ -7,7 +7,7 @@
 import SwiftUI
 
 struct AudioSettingsView: View {
-    @State private var settings = SettingsStore.shared
+    @ObservedObject private var settings = SettingsStore.shared
 
     var body: some View {
         Form {

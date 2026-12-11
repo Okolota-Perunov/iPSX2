@@ -72,7 +72,7 @@ enum GameListLayout: String {
 
 struct GameListView: View {
     @State private var games: [GameEntry] = []
-    @State private var appState = AppState.shared
+    @ObservedObject private var appState = AppState.shared
     @State private var showRestartAlert = false
     @State private var showStopAlert = false
     @State private var pendingEntry: GameEntry? = nil
@@ -164,7 +164,7 @@ struct GameListView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItem(placement: .navigationBarTrailing) {
             Button { refresh(invalidateCache: true) } label: {
                 if isRefreshing {
                     ProgressView()
@@ -174,14 +174,14 @@ struct GameListView: View {
             }
             .disabled(isRefreshing)
         }
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItem(placement: .navigationBarTrailing) {
             Button {
                 layoutRaw = (layout == .list ? GameListLayout.grid : GameListLayout.list).rawValue
             } label: {
                 Image(systemName: layout == .list ? "square.grid.2x2" : "list.bullet")
             }
         }
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItem(placement: .navigationBarTrailing) {
             Menu {
                 Button {
                     showCoverDownload = true
@@ -194,7 +194,7 @@ struct GameListView: View {
                 Image(systemName: "ellipsis.circle")
             }
         }
-        ToolbarItem(placement: .topBarLeading) {
+        ToolbarItem(placement: .navigationBarLeading) {
             if iPSX2Bridge.hasBIOS() {
                 Button("BIOS Only") {
                     if appState.runningGameName == "BIOS" {

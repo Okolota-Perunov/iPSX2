@@ -4,8 +4,8 @@
 import SwiftUI
 
 struct RootView: View {
-    @State private var appState = AppState.shared
-    @State private var fileImporter = FileImportHandler.shared
+    @ObservedObject private var appState = AppState.shared
+    @ObservedObject private var fileImporter = FileImportHandler.shared
 
     var body: some View {
         ZStack {
@@ -30,7 +30,7 @@ struct RootView: View {
 }
 
 struct MenuTabView: View {
-    @State private var appState = AppState.shared
+    @ObservedObject private var appState = AppState.shared
     @State private var selectedTab = 0
 
     var body: some View {

@@ -107,7 +107,7 @@ jobs:
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
             -DiPSX2_REAL_DEVICE=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
@@ -195,13 +195,19 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Search for the .app securely across the whole build/archive directory 
-          # AND Xcode's DerivedData! CMake + Xcode often isolates archive payloads there.
-          APP_PATH=$(find "$BUILD_DIR" ~/Library/Developer/Xcode/DerivedData -name "iPSX2*.app" -type d 2>/dev/null | head -1 || true)
-          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
-            echo "❌ Could not find .app in $BUILD_DIR or DerivedData"
-            # Just for debugging, let's dump where EVERYTHING is
-            find /Users/runner -name "iPSX2*.app" -type d 2>/dev/null || true
+          # Use the exact archived product, not an arbitrary DerivedData build.
+          APP_PATH="$ARCHIVE_PATH/Products/Applications/iPSX2.app"
+          test -d "$APP_PATH" || { echo "Archive app missing: $APP_PATH"; exit 1; }
+
+          # Gate this experimental build on its actual binary, not just Info.plist.
+          MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP_PATH/Info.plist")
+          test "$MIN_OS" = "16.0" || { echo "Unexpected MinimumOSVersion: $MIN_OS"; exit 1; }
+          BIN="$APP_PATH/iPSX2"
+          xcrun vtool -show-build "$BIN" | tee /tmp/legacy-build-version.txt
+          grep -Eq '^[[:space:]]*minos 16\.0([[:space:]]|$)' /tmp/legacy-build-version.txt
+          xcrun otool -L "$BIN" | tee /tmp/legacy-dylibs.txt
+          if grep -q 'libswiftObservation' /tmp/legacy-dylibs.txt; then
+            echo "Observation is still linked; legacy build rejected"
             exit 1
           fi
 
@@ -234,8 +240,9 @@ jobs:
       - name: Verify IPA structure
         run: |
           echo "=== IPA internal structure (first 35 entries) ==="
-          unzip -l "$IPA_PATH" | head -35
-          unzip -l "$IPA_PATH" | grep -q "Payload/.*\.app/" \
+          unzip -l "$IPA_PATH" > /tmp/legacy-ipa-files.txt
+          head -35 /tmp/legacy-ipa-files.txt
+          grep -q "Payload/.*\.app/" /tmp/legacy-ipa-files.txt \
             && echo "✅ App bundle found inside Payload" \
             || (echo "❌ IPA is malformed" && exit 1)
 

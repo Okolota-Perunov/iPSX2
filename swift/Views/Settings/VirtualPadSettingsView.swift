@@ -4,7 +4,7 @@
 import SwiftUI
 
 struct VirtualPadSettingsView: View {
-    @State private var settings = SettingsStore.shared
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var showLayoutEditor = false
 
     var body: some View {

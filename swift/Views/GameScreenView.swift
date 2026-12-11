@@ -4,8 +4,8 @@
 import SwiftUI
 
 struct GameScreenView: View {
-    @State private var appState = AppState.shared
-    @State private var settings = SettingsStore.shared
+    @ObservedObject private var appState = AppState.shared
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var fullScreen = false
     @State private var showSaveStates = false
     @State private var limiter: iPSX2LimiterMode = .normal
@@ -46,7 +46,7 @@ struct GameScreenView: View {
                 }
             }
         }
-        .onChange(of: fullScreen) { _, newValue in
+        .onChange(of: fullScreen) { newValue in
             iPSX2Bridge.setFullScreen(newValue)
         }
         .sheet(isPresented: $showSaveStates) {
@@ -57,7 +57,7 @@ struct GameScreenView: View {
             paused = iPSX2Bridge.isPaused()
             if settings.osdPreset != .off { lastOsdPreset = settings.osdPreset }
         }
-        .onChange(of: settings.osdPreset) { _, newValue in
+        .onChange(of: settings.osdPreset) { newValue in
             if newValue != .off { lastOsdPreset = newValue }
         }
     }

@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 import SwiftUI
+import Combine
 import UniformTypeIdentifiers
 
-@Observable
-final class FileImportHandler: @unchecked Sendable {
+final class FileImportHandler: ObservableObject, @unchecked Sendable {
     static let shared = FileImportHandler()
 
-    var lastImportMessage: String?
+    @Published var lastImportMessage: String? = nil
     var showImportAlert = false
 
     private static let biosExtensions: Set<String> = ["bin", "rom"]
